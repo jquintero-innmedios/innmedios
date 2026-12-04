@@ -1,5 +1,5 @@
 // Master: guarda la app en el celular. Los datos siempre se piden al servidor.
-var VERSION = '1c2359b9d1';
+var VERSION = 'd30218a392';
 var CACHE = 'master-' + VERSION;
 var BASE = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 

@@ -267,7 +267,59 @@ function llamar(fn, args){
     r[fn].apply(r, args);
   });
 }
-function api(accion, datos){ return llamar('api', [S.token, accion, datos||{}]); }
+// Memoria de respuestas: cada pantalla sale al instante con lo último que se vio y se actualiza sola por detrás.
+var MEM={}, MEM_NO=/^(inicio|pdf|foto|verCuenta|vistaPrevia|buscarCodigo|historial|movimientos|reporte)/, memT=null;
+function memCargar(){ try{ var x=JSON.parse(leer('mx_api')||'null'); MEM=x&&x.tok===S.token?x.d:{}; }catch(e){ MEM={}; } }
+function memGuardar(){ clearTimeout(memT); memT=setTimeout(function(){
+  try{ var ks=Object.keys(MEM).sort(function(a,b){ return MEM[b].t-MEM[a].t; }), d={}, tam=0;
+    ks.forEach(function(k){ var j=JSON.stringify(MEM[k]); if(tam+j.length<2500000){ d[k]=MEM[k]; tam+=j.length; } });
+    guardar('mx_api', JSON.stringify({tok:S.token,d:d})); }catch(e){ guardar('mx_api', null); } },600); }
+function memBorrar(){ MEM={}; guardar('mx_api', null); }
+function esLectura(a){ return !!(S.ini&&S.ini.lecturas&&S.ini.lecturas.indexOf(a)>=0) && !MEM_NO.test(a); }
+function api(accion, datos){
+  datos=datos||{};
+  if(!esLectura(accion)) return llamar('api', [S.token, accion, datos]).then(function(r){
+    if(S.ini&&S.ini.lecturas&&S.ini.lecturas.indexOf(accion)<0){ memBorrar(); precargarLuego(2500); }
+    return r; });
+  var k=accion+'|'+JSON.stringify(datos), c=MEM[k], vista=S.cur, ev=S.cache&&S.cache.ev;
+  var red=llamar('api', [S.token, accion, datos]).then(function(r){
+    var nuevo=JSON.stringify(r), cambio=!c||JSON.stringify(c.r)!==nuevo;
+    MEM[k]={r:r,t:Date.now()}; memGuardar();
+    if(c&&cambio) refrescarVista(vista, ev);
+    return JSON.parse(nuevo); });
+  if(c){ red.catch(function(){}); return Promise.resolve(JSON.parse(JSON.stringify(c.r))); }
+  return red;
+}
+var refT=null;
+function refrescarVista(vista, ev){
+  clearTimeout(refT); refT=setTimeout(function(){
+    if(S.cur!==vista||(S.cache&&S.cache.ev)!==ev||document.getElementById('velo')) return;
+    var a=document.activeElement; if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&$('main')&&$('main').contains(a)) return;
+    var y=window.scrollY, m=$('main'); if(!m) return;
+    (VISTAS[S.cur]||VISTAS.inicio)(m);
+    setTimeout(function(){ window.scrollTo(0,y); },60);
+  },250);
+}
+// Después de abrir, se traen por detrás las pantallas más usadas para que al tocarlas salgan de una vez.
+var preT=null;
+function precargarLuego(ms){ clearTimeout(preT); preT=setTimeout(precargar,ms==null?1500:ms); }
+function precargar(){
+  if(!S.ini||!S.token) return;
+  var R=rol(), J=esJefe(), L=[];
+  if(R==='trabajador') L=[['misRegistros',{}],['paraCobrar'],['misSolicitudes']];
+  if(J||R==='secretaria') L=L.concat([['eventos',{estado:'Activo'}],['usuarios'],['cuentas',{}]]);
+  if(J) L=L.concat([['porAprobar'],['solicitudesEvento']]);
+  if(J||esBodega()||R==='secretaria') L=L.concat([['resumenInv'],['equipos'],['abiertos']]);
+  var i=0;
+  function sig(){ if(i>=L.length) return fin(); var x=L[i++]; api(x[0],x[1]).then(sig,sig); }
+  function fin(){
+    if(!(J||R==='secretaria')) return;
+    var ev=MEM['eventos|'+JSON.stringify({estado:'Activo'})]; if(!ev) return;
+    var ids=ev.r.slice(0,10).map(function(e){ return e.id; }), j=0;
+    (function otro(){ if(j>=ids.length) return; api('evento',{id:ids[j++]}).then(otro,otro); })();
+  }
+  sig(); sig();
+}
 function fallo(e){ toast(e.message||String(e), true); }
 
 /* ───────── arranque y login ───────── */
@@ -301,19 +353,20 @@ function leerCopia(){ try{ var x=JSON.parse(leer('mx_copia')||'null'); return x&
 function guardarCopia(panel){ if(!S.ini) return; try{ var x=leerCopia()||{}; x.tok=S.token; x.ini=S.ini; if(panel) x.panel=panel; guardar('mx_copia', JSON.stringify(x)); }catch(e){ guardar('mx_copia', null); } }
 function arrancar(){
   if (!S.token) return pintarLogin();
+  memCargar();
   var copia=leerCopia();
   if (copia&&copia.ini){
     S.ini=copia.ini; aplicarMarca(copia.ini.marca); pintarMarco(); S.panelPre=copia.panel||null; S.vieja=true; ir(S.cur||'inicio');
   } else $('app').innerHTML='<div class="cargando">Cargando…</div>';
   api('inicio',{logos:true,panel:true}).then(function(ini){
-    var P=ini.panel; delete ini.panel; S.ini=ini; S.vieja=false; aplicarMarca(ini.marca); guardarCopia(P);
+    var P=ini.panel; delete ini.panel; S.ini=ini; S.vieja=false; aplicarMarca(ini.marca); guardarCopia(P); precargarLuego();
     var enInicio=(S.cur||'inicio')==='inicio', libre=!document.getElementById('velo');
     if(!copia||!copia.ini){ pintarMarco(); S.panelPre=P; ir(S.cur||'inicio'); }
     else if(enInicio&&libre){ var y=window.scrollY; pintarMarco(); S.panelPre=P; ir('inicio'); window.scrollTo(0,y); }
     else pintarTabs();
   }).catch(function(e){ if(!S.token) return; if(copia&&copia.ini) return; fallo(e); pintarLogin(); });
 }
-function salirLocal(){ guardar('mx_copia', null); guardar('bt_token', null); S.token=''; S.ini=null; S.tab=null; S.cur=null; S.sub={}; pintarLogin(); }
+function salirLocal(){ memBorrar(); guardar('mx_copia', null); guardar('bt_token', null); S.token=''; S.ini=null; S.tab=null; S.cur=null; S.sub={}; pintarLogin(); }
 
 function pintarLogin(){
   var demo = window.MUESTRA ? '<div class="demo"><b>Muestra con datos de ejemplo.</b> Entra como:<div class="chips">'+
