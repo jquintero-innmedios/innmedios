@@ -218,7 +218,17 @@ nav.tabs .ic{display:none}
   // Service worker: guarda la app en el celular para abrir al instante.
   if ('serviceWorker' in navigator) {
     var nueva = false;
-    navigator.serviceWorker.register('sw.js').catch(function () {});
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      // Revisa si hay versión nueva cada vez que se vuelve a la app.
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') reg.update().catch(function () {}); });
+    }).catch(function () {});
+    // Cuando se instala una versión nueva, la app se recarga sola (si no hay nada abierto a medias).
+    var recargando = false, habia = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!habia) { habia = true; return; }
+      if (recargando || document.getElementById('velo')) { nueva = true; return; }
+      recargando = true; location.reload();
+    });
     navigator.serviceWorker.addEventListener('message', function (e) { if (e.data === 'nueva-version') nueva = true; });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && nueva && !document.getElementById('velo')) location.reload();
@@ -971,6 +981,7 @@ ACT.csv=function(){
 
 VISTAS.ajustes = function(m){
   var y=S.ini.yo, html='<h2>'+(esJefe()?'Ajustes':'Mi perfil')+'</h2>';
+  html+='<div class="muted" style="font-size:11.5px;text-align:right;margin:-6px 0 8px">Versión 1cc138</div>';
   if(window.MASTER_INSTALAR) html+='<div class="card row" style="gap:12px;margin-bottom:14px"><div class="grow"><b>Instala Master en este celular</b><div class="small">Queda como una app más, con su ícono.</div></div><button class="btn p" data-a="instalarApp">Instalar</button></div>';
   if(esSuper()){
     var mk=S.marca;
